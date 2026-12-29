@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 //! Pure Sans-IO gRPC framing, metadata parsing, dynamic Protobuf decoding,
 //! and zero-schema wire-format fallback.
 

@@ -22,10 +22,12 @@ pub enum Commands {
     Proxy(Box<ProxyArgs>),
     /// Run the embedded zero-dependency gRPC demo server standalone
     Demo(DemoArgs),
-    /// Replay recorded Unary gRPC traffic from a JSONL capture file
+    /// Replay recorded Unary gRPC traffic from a JSONL / .jsonl.gz capture (or '-' for stdin)
     Replay(ReplayArgs),
-    /// Analyze a recorded JSONL traffic capture offline
+    /// Analyze a recorded JSONL / .jsonl.gz traffic capture offline (or '-' for stdin)
     Analyze(AnalyzeArgs),
+    /// Compare two JSON analytics reports as a CI regression gate
+    Diff(DiffArgs),
     /// Run a reproducible Direct vs Proxy gRPC benchmark
     Bench(BenchArgs),
 }
@@ -68,9 +70,17 @@ pub struct ProxyArgs {
     #[arg(long)]
     pub tui: bool,
 
-    /// Record captured RPC telemetry and payloads to a JSONL file
+    /// Record captured RPC telemetry and payloads to a .jsonl or .jsonl.gz file
     #[arg(long)]
     pub record: Option<PathBuf>,
+
+    /// Redact sensitive headers/trailers/JSON fields (authorization, cookie, token, password, secret, api-key)
+    #[arg(long)]
+    pub redact: bool,
+
+    /// Expose Prometheus /metrics and /healthz on this HTTP address (e.g. 0.0.0.0:9090)
+    #[arg(long)]
+    pub metrics_listen: Option<SocketAddr>,
 
     /// Write a JSON analytics summary report on shutdown
     #[arg(long)]
@@ -91,6 +101,42 @@ pub struct ProxyArgs {
     /// Upstream HTTP/2 connection pool size
     #[arg(long, default_value_t = 4)]
     pub pool_size: usize,
+
+    /// Graceful shutdown drain timeout in seconds
+    #[arg(long, default_value_t = 5)]
+    pub drain_timeout_secs: u64,
+
+    /// Custom PEM CA bundle for verifying upstream HTTPS gRPC servers
+    #[arg(long)]
+    pub upstream_ca: Option<PathBuf>,
+
+    /// Skip TLS certificate verification for upstream HTTPS servers (dev/staging only)
+    #[arg(long)]
+    pub upstream_insecure: bool,
+
+    /// Override TLS SNI hostname when connecting to upstream HTTPS servers
+    #[arg(long)]
+    pub upstream_sni: Option<String>,
+
+    /// Client PEM certificate for upstream mTLS authentication
+    #[arg(long)]
+    pub upstream_cert: Option<PathBuf>,
+
+    /// Client PEM private key for upstream mTLS authentication
+    #[arg(long)]
+    pub upstream_key: Option<PathBuf>,
+
+    /// Server PEM certificate to enable TLS on the proxy listener (HTTP/2 ALPN h2)
+    #[arg(long)]
+    pub tls_cert: Option<PathBuf>,
+
+    /// Server PEM private key to enable TLS on the proxy listener
+    #[arg(long)]
+    pub tls_key: Option<PathBuf>,
+
+    /// Client CA PEM bundle to require mTLS client certificates on the proxy listener
+    #[arg(long)]
+    pub tls_client_ca: Option<PathBuf>,
 
     /// Inject fixed L7 latency (milliseconds) before forwarding
     #[arg(long, default_value_t = 0)]
@@ -167,6 +213,31 @@ pub struct AnalyzeArgs {
     /// Large payload threshold in KiB
     #[arg(long, default_value_t = 64)]
     pub large_kb: u64,
+}
+
+#[derive(Debug, Args)]
+pub struct DiffArgs {
+    /// Baseline JSON report path (--report-json or analyze --format json)
+    pub baseline: PathBuf,
+
+    /// Current JSON report path to evaluate against baseline
+    pub current: PathBuf,
+
+    /// Maximum allowed P99 latency increase percentage before failing CI
+    #[arg(long, default_value_t = 20.0)]
+    pub max_p99_increase_pct: f64,
+
+    /// Maximum allowed error rate increase in percentage points before failing CI
+    #[arg(long, default_value_t = 1.0)]
+    pub max_error_rate_increase: f64,
+
+    /// Allow newly appearing non-OK gRPC status codes without failing CI
+    #[arg(long)]
+    pub allow_new_error_codes: bool,
+
+    /// Output format
+    #[arg(long, value_enum, default_value_t = OutputFormatArg::Table)]
+    pub format: OutputFormatArg,
 }
 
 #[derive(Debug, Args)]

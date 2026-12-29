@@ -22,6 +22,7 @@ base64.workspace = true
 bytes.workspace = true
 clap.workspace = true
 crossterm.workspace = true
+flate2.workspace = true
 hdrhistogram.workspace = true
 http.workspace = true
 http-body.workspace = true
@@ -42,3 +43,6 @@ tokio-rustls.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 webpki-roots.workspace = true
+
+[dev-dependencies]
+rcgen.workspace = true

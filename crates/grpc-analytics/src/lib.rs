@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 //! Pure Rust bounded-memory analytics engine for gRPC traffic.
 
 pub mod engine;

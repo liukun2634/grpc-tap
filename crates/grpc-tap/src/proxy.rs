@@ -3,7 +3,7 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::task::{Context, Poll};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use bytes::Bytes;
@@ -25,6 +25,8 @@ use tokio::sync::{mpsc, oneshot};
 use crate::client::{GrpcBoxBody, GrpcClient, UpstreamTarget};
 use crate::demo::grpc_error_response;
 use crate::fault::{FaultConfig, FaultInjector};
+use crate::redact::redact_event;
+use crate::tls::{ListenerTlsConfig, UpstreamTlsConfig, build_tls_acceptor};
 
 /// Maximum decompressed payload size inspected for JSON decoding (2 MiB).
 const MAX_INSPECT_PAYLOAD_BYTES: usize = 2 * 1024 * 1024;
@@ -38,15 +40,19 @@ const MAX_DECODED_STREAM_SAMPLES: usize = 8;
 pub struct ProxyConfig {
     pub listen_addr: SocketAddr,
     pub upstream: UpstreamTarget,
+    pub upstream_tls: UpstreamTlsConfig,
+    pub listener_tls: Option<ListenerTlsConfig>,
     pub fault: FaultConfig,
     pub upstream_pool_size: usize,
     pub capture_payloads: bool,
+    pub redact: bool,
 }
 
 /// Handle to a running `grpc-tap` proxy server.
 pub struct ProxyHandle {
     pub listen_addr: SocketAddr,
     pub dropped_events: Arc<AtomicU64>,
+    pub active_streams: Arc<AtomicU64>,
     shutdown: Option<oneshot::Sender<()>>,
 }
 
@@ -55,6 +61,32 @@ impl ProxyHandle {
         if let Some(tx) = self.shutdown.take() {
             let _ = tx.send(());
         }
+    }
+
+    /// Stops accepting new connections and waits up to `timeout` for in-flight RPC streams to finish.
+    pub async fn shutdown_and_drain(mut self, timeout: Duration) {
+        if let Some(tx) = self.shutdown.take() {
+            let _ = tx.send(());
+        }
+        let deadline = Instant::now() + timeout;
+        while self.active_streams.load(Ordering::Relaxed) > 0 && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+}
+
+struct ActiveStreamGuard(Arc<AtomicU64>);
+
+impl ActiveStreamGuard {
+    fn enter(counter: &Arc<AtomicU64>) -> Self {
+        counter.fetch_add(1, Ordering::Relaxed);
+        Self(Arc::clone(counter))
+    }
+}
+
+impl Drop for ActiveStreamGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
@@ -80,6 +112,7 @@ struct RawRpcTelemetry {
     resp_trailers: Vec<(String, String)>,
     injected_fault: Option<String>,
     capture_payloads: bool,
+    redact: bool,
 }
 
 struct ProxyState {
@@ -88,17 +121,28 @@ struct ProxyState {
     raw_tx: mpsc::Sender<RawRpcTelemetry>,
     telemetry_tx: mpsc::Sender<RpcEvent>,
     dropped_events: Arc<AtomicU64>,
+    active_streams: Arc<AtomicU64>,
     next_rpc_id: AtomicU64,
     capture_payloads: bool,
+    redact: bool,
 }
 
-/// Starts the transparent HTTP/2 gRPC reverse proxy.
+/// Starts the transparent HTTP/2 gRPC reverse proxy (cleartext `h2c` or TLS/mTLS `h2`).
 pub async fn start_proxy(
     config: ProxyConfig,
     registry: Arc<RwLock<ProtoRegistry>>,
     telemetry_tx: mpsc::Sender<RpcEvent>,
 ) -> Result<ProxyHandle, String> {
-    let client = GrpcClient::new(config.upstream.clone(), config.upstream_pool_size)?;
+    let client = GrpcClient::with_tls(
+        config.upstream.clone(),
+        config.upstream_pool_size,
+        config.upstream_tls.clone(),
+    )?;
+    let acceptor = match config.listener_tls {
+        Some(ref tls_cfg) => Some(build_tls_acceptor(tls_cfg)?),
+        None => None,
+    };
+
     let listener = TcpListener::bind(config.listen_addr)
         .await
         .map_err(|e| format!("failed to bind proxy on {}: {e}", config.listen_addr))?;
@@ -107,9 +151,10 @@ pub async fn start_proxy(
         .map_err(|e| format!("failed to read proxy local_addr: {e}"))?;
 
     let dropped_events = Arc::new(AtomicU64::new(0));
+    let active_streams = Arc::new(AtomicU64::new(0));
     let (raw_tx, mut raw_rx) = mpsc::channel::<RawRpcTelemetry>(4096);
 
-    // Offload Protobuf/JSON decoding and base64 encoding off the hot HTTP/2 forwarding path.
+    // Offload Protobuf/JSON decoding, redaction, and base64 encoding off the hot HTTP/2 forwarding path.
     let decoder_registry = Arc::clone(&registry);
     let decoder_out = telemetry_tx.clone();
     let decoder_dropped = Arc::clone(&dropped_events);
@@ -128,8 +173,10 @@ pub async fn start_proxy(
         raw_tx,
         telemetry_tx,
         dropped_events: Arc::clone(&dropped_events),
+        active_streams: Arc::clone(&active_streams),
         next_rpc_id: AtomicU64::new(1),
         capture_payloads: config.capture_payloads,
+        redact: config.redact,
     });
 
     let (tx, mut rx) = oneshot::channel::<()>();
@@ -142,6 +189,7 @@ pub async fn start_proxy(
                     let Ok((stream, _)) = accepted else { continue };
                     let _ = stream.set_nodelay(true);
                     let state = Arc::clone(&state);
+                    let acceptor = acceptor.clone();
                     tokio::spawn(async move {
                         let service = service_fn(move |req| {
                             let state = Arc::clone(&state);
@@ -156,7 +204,13 @@ pub async fn start_proxy(
                             .initial_stream_window_size(2 * 1024 * 1024)
                             .initial_connection_window_size(8 * 1024 * 1024)
                             .adaptive_window(true);
-                        let _ = builder.serve_connection(TokioIo::new(stream), service).await;
+                        if let Some(acceptor) = acceptor {
+                            if let Ok(tls_stream) = acceptor.accept(stream).await {
+                                let _ = builder.serve_connection(TokioIo::new(tls_stream), service).await;
+                            }
+                        } else {
+                            let _ = builder.serve_connection(TokioIo::new(stream), service).await;
+                        }
                     });
                 }
             }
@@ -166,6 +220,7 @@ pub async fn start_proxy(
     Ok(ProxyHandle {
         listen_addr: local_addr,
         dropped_events,
+        active_streams,
         shutdown: Some(tx),
     })
 }
@@ -259,6 +314,7 @@ struct RpcTelemetryContext {
     injected_fault: Option<String>,
     req_capture: Arc<Mutex<StreamCapture>>,
     state: Arc<ProxyState>,
+    _stream_guard: ActiveStreamGuard,
 }
 
 /// Transparent pass-through body for upstream response frames & HTTP/2 trailers.
@@ -335,6 +391,7 @@ impl ResponseTapBody {
             resp_trailers: std::mem::take(&mut self.resp_trailers),
             injected_fault: ctx.injected_fault,
             capture_payloads: ctx.state.capture_payloads,
+            redact: ctx.state.redact,
         };
 
         if ctx.state.raw_tx.try_send(raw).is_err() {
@@ -378,11 +435,14 @@ fn build_decoded_event(
         }
     };
 
-    let req_b64 = raw
-        .req_first_raw
-        .map(|b| base64::engine::general_purpose::STANDARD.encode(b));
+    let req_b64 = if raw.redact {
+        None
+    } else {
+        raw.req_first_raw
+            .map(|b| base64::engine::general_purpose::STANDARD.encode(b))
+    };
 
-    RpcEvent {
+    let mut event = RpcEvent {
         timestamp_us: raw.timestamp_us,
         rpc_id: raw.rpc_id,
         service: raw.service,
@@ -405,7 +465,11 @@ fn build_decoded_event(
         resp_trailers: raw.resp_trailers,
         decode_mode,
         injected_fault: raw.injected_fault,
+    };
+    if raw.redact {
+        redact_event(&mut event);
     }
+    event
 }
 
 impl Body for ResponseTapBody {
@@ -465,6 +529,7 @@ async fn handle_proxy_request(
     req: Request<Incoming>,
     state: Arc<ProxyState>,
 ) -> Response<GrpcBoxBody> {
+    let stream_guard = ActiveStreamGuard::enter(&state.active_streams);
     let started_at = Instant::now();
     let timestamp_us = now_epoch_us();
     let rpc_id = state.next_rpc_id.fetch_add(1, Ordering::Relaxed);
@@ -503,7 +568,7 @@ async fn handle_proxy_request(
             "grpc-tap injected fault ({})",
             fault_decision.label.as_deref().unwrap_or("status")
         );
-        let event = RpcEvent {
+        let mut event = RpcEvent {
             timestamp_us,
             rpc_id,
             service,
@@ -530,6 +595,9 @@ async fn handle_proxy_request(
             decode_mode: "fault".to_owned(),
             injected_fault: fault_decision.label,
         };
+        if state.redact {
+            redact_event(&mut event);
+        }
         if state.telemetry_tx.try_send(event).is_err() {
             state.dropped_events.fetch_add(1, Ordering::Relaxed);
         }
@@ -604,13 +672,14 @@ async fn handle_proxy_request(
                     injected_fault: fault_decision.label,
                     req_capture,
                     state: Arc::clone(&state),
+                    _stream_guard: stream_guard,
                 }),
             };
 
             Response::from_parts(resp_parts, GrpcBoxBody::new(tap_resp_body))
         }
         Err(err) => {
-            let event = RpcEvent {
+            let mut event = RpcEvent {
                 timestamp_us,
                 rpc_id,
                 service,
@@ -634,6 +703,9 @@ async fn handle_proxy_request(
                 decode_mode: "upstream_error".to_owned(),
                 injected_fault: fault_decision.label,
             };
+            if state.redact {
+                redact_event(&mut event);
+            }
             if state.telemetry_tx.try_send(event).is_err() {
                 state.dropped_events.fetch_add(1, Ordering::Relaxed);
             }

@@ -12,6 +12,8 @@ use tokio::net::TcpStream;
 use tokio::sync::Mutex;
 use tokio_rustls::TlsConnector;
 
+use crate::tls::{UpstreamTlsConfig, build_tls_connector};
+
 pub type GrpcBoxBody = BoxBody<Bytes, hyper::Error>;
 
 /// Parsed upstream endpoint information.
@@ -73,12 +75,13 @@ impl UpstreamTarget {
     }
 }
 
-/// Multiplexed HTTP/2 gRPC client supporting both cleartext `h2c` and TLS (`ALPN: h2`)
+/// Multiplexed HTTP/2 gRPC client supporting both cleartext `h2c` and TLS/mTLS (`ALPN: h2`)
 /// with automatic reconnection and optional connection striping.
 #[derive(Clone)]
 pub struct GrpcClient {
     target: Arc<UpstreamTarget>,
     tls: Option<Arc<TlsConnector>>,
+    sni_override: Option<String>,
     slots: Arc<Vec<Slot>>,
     next_slot: Arc<AtomicUsize>,
 }
@@ -90,18 +93,16 @@ struct Slot {
 
 impl GrpcClient {
     pub fn new(target: UpstreamTarget, pool_size: usize) -> Result<Self, String> {
+        Self::with_tls(target, pool_size, UpstreamTlsConfig::default())
+    }
+
+    pub fn with_tls(
+        target: UpstreamTarget,
+        pool_size: usize,
+        tls_cfg: UpstreamTlsConfig,
+    ) -> Result<Self, String> {
         let tls = if target.use_tls {
-            let mut root_store = rustls::RootCertStore::empty();
-            root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-            #[allow(deprecated)]
-            let provider = rustls::crypto::ring::default_provider().into();
-            let mut cfg = rustls::ClientConfig::builder_with_provider(provider)
-                .with_safe_default_protocol_versions()
-                .map_err(|e| format!("TLS config error: {e}"))?
-                .with_root_certificates(root_store)
-                .with_no_client_auth();
-            cfg.alpn_protocols = vec![b"h2".to_vec()];
-            Some(Arc::new(TlsConnector::from(Arc::new(cfg))))
+            Some(Arc::new(build_tls_connector(&tls_cfg)?))
         } else {
             None
         };
@@ -118,6 +119,7 @@ impl GrpcClient {
         Ok(Self {
             target: Arc::new(target),
             tls,
+            sni_override: tls_cfg.sni_override,
             slots: Arc::new(slots),
             next_slot: Arc::new(AtomicUsize::new(0)),
         })
@@ -185,8 +187,12 @@ impl GrpcClient {
             .adaptive_window(true);
 
         if let Some(ref connector) = self.tls {
-            let server_name = ServerName::try_from(self.target.host.clone())
-                .map_err(|e| format!("invalid TLS server name '{}': {e}", self.target.host))?;
+            let sni_host = self
+                .sni_override
+                .clone()
+                .unwrap_or_else(|| self.target.host.clone());
+            let server_name = ServerName::try_from(sni_host.clone())
+                .map_err(|e| format!("invalid TLS server name '{sni_host}': {e}"))?;
             let tls_stream = connector
                 .connect(server_name, stream)
                 .await

@@ -70,9 +70,12 @@ pub async fn run_benchmark(
             ProxyConfig {
                 listen_addr: SocketAddr::from(([127, 0, 0, 1], 0)),
                 upstream: UpstreamTarget::parse(&d_url)?,
+                upstream_tls: crate::tls::UpstreamTlsConfig::default(),
+                listener_tls: None,
                 fault: FaultConfig::default(),
                 upstream_pool_size: clients.clamp(2, 8),
                 capture_payloads: true,
+                redact: false,
             },
             registry,
             tx,

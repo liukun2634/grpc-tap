@@ -1,0 +1,12 @@
+target/
+.git/
+.github/
+docs/
+deploy/
+*.jsonl
+*.jsonl.gz
+*.binpb
+report.json
+report.md
+.DS_Store
+Thumbs.db

@@ -1,6 +1,9 @@
+#![forbid(unsafe_code)]
+
 use std::net::SocketAddr;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
 
 use clap::Parser;
 use grpc_analytics::{AnalyticsConfig, AnalyticsEngine, render_json, render_markdown};
@@ -13,11 +16,14 @@ use grpc_tap::bench::{format_bench_comparison, run_benchmark};
 use grpc_tap::cli::{Cli, Commands, ProxyArgs};
 use grpc_tap::client::{GrpcClient, UpstreamTarget};
 use grpc_tap::demo::{demo_file_descriptor_set, spawn_demo_traffic_generator, start_demo_server};
+use grpc_tap::diff::{DiffThresholds, diff_report_files, render_diff_report};
 use grpc_tap::fault::FaultConfig;
+use grpc_tap::metrics::start_metrics_server;
 use grpc_tap::proxy::{ProxyConfig, now_epoch_us, start_proxy};
 use grpc_tap::recorder::JsonlRecorder;
 use grpc_tap::reflection::fetch_reflection_descriptors;
 use grpc_tap::replay::{format_replay_summary, run_replay};
+use grpc_tap::tls::{ListenerTlsConfig, UpstreamTlsConfig};
 use grpc_tap::tui::run_tui;
 
 #[tokio::main]
@@ -58,6 +64,27 @@ async fn main() {
                 Err(e) => Err(e),
             }
         }
+        Commands::Diff(args) => {
+            let thresholds = DiffThresholds {
+                max_p99_increase_pct: args.max_p99_increase_pct,
+                max_error_rate_increase: args.max_error_rate_increase,
+                fail_on_new_errors: !args.allow_new_error_codes,
+            };
+            match diff_report_files(&args.baseline, &args.current, &thresholds).and_then(|rep| {
+                let text = render_diff_report(&rep, args.format.into())?;
+                Ok((rep.passed, text))
+            }) {
+                Ok((passed, output)) => {
+                    println!("{output}");
+                    if passed {
+                        Ok(())
+                    } else {
+                        std::process::exit(1);
+                    }
+                }
+                Err(e) => Err(e),
+            }
+        }
         Commands::Bench(args) => {
             match run_benchmark(
                 args.target,
@@ -89,11 +116,31 @@ async fn run_demo_cmd(listen: SocketAddr) -> Result<(), String> {
         "grpc-tap demo server listening on http://{} (services: demo.greeter.Greeter, demo.orders.OrderService, grpc.reflection.v1.ServerReflection)",
         handle.addr
     );
-    tokio::signal::ctrl_c()
-        .await
-        .map_err(|e| format!("failed to listen for ctrl-c: {e}"))?;
+    wait_for_shutdown_signal().await?;
     handle.shutdown();
     Ok(())
+}
+
+async fn wait_for_shutdown_signal() -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let mut sigterm = signal(SignalKind::terminate())
+            .map_err(|e| format!("failed to install SIGTERM handler: {e}"))?;
+        tokio::select! {
+            res = tokio::signal::ctrl_c() => {
+                res.map_err(|e| format!("failed to listen for ctrl-c: {e}"))?;
+            }
+            _ = sigterm.recv() => {}
+        }
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        tokio::signal::ctrl_c()
+            .await
+            .map_err(|e| format!("failed to listen for ctrl-c: {e}"))
+    }
 }
 
 async fn run_proxy_cmd(args: ProxyArgs) -> Result<(), String> {
@@ -108,6 +155,27 @@ async fn run_proxy_cmd(args: ProxyArgs) -> Result<(), String> {
     };
 
     let upstream = UpstreamTarget::parse(&upstream_str)?;
+    let upstream_tls = UpstreamTlsConfig {
+        ca_cert_path: args.upstream_ca.clone(),
+        insecure: args.upstream_insecure,
+        sni_override: args.upstream_sni.clone(),
+        client_cert_path: args.upstream_cert.clone(),
+        client_key_path: args.upstream_key.clone(),
+    };
+    let listener_tls = match (&args.tls_cert, &args.tls_key) {
+        (Some(cert), Some(key)) => Some(ListenerTlsConfig {
+            cert_path: cert.clone(),
+            key_path: key.clone(),
+            client_ca_path: args.tls_client_ca.clone(),
+        }),
+        (None, None) => {
+            if args.tls_client_ca.is_some() {
+                return Err("--tls-client-ca requires both --tls-cert and --tls-key".to_owned());
+            }
+            None
+        }
+        _ => return Err("both --tls-cert and --tls-key must be provided together".to_owned()),
+    };
 
     let mut registry = ProtoRegistry::new();
     if args.demo {
@@ -126,7 +194,7 @@ async fn run_proxy_cmd(args: ProxyArgs) -> Result<(), String> {
         info!("compiled and loaded {} .proto file descriptor(s)", n);
     }
     if args.reflect {
-        let refl_client = GrpcClient::new(upstream.clone(), 1)?;
+        let refl_client = GrpcClient::with_tls(upstream.clone(), 1, upstream_tls.clone())?;
         match fetch_reflection_descriptors(&refl_client, &mut registry).await {
             Ok(n) => info!("loaded {} descriptor(s) via gRPC Server Reflection", n),
             Err(e) => warn!("reflection fallback to schemaless mode: {e}"),
@@ -157,20 +225,43 @@ async fn run_proxy_cmd(args: ProxyArgs) -> Result<(), String> {
 
     let (tx, mut rx) = mpsc::channel(4096);
     let registry_arc = Arc::new(RwLock::new(registry));
+    let is_tls_listener = listener_tls.is_some();
     let proxy = start_proxy(
         ProxyConfig {
             listen_addr: args.listen,
             upstream: upstream.clone(),
+            upstream_tls,
+            listener_tls,
             fault,
             upstream_pool_size: args.pool_size,
             capture_payloads: true,
+            redact: args.redact,
         },
         Arc::clone(&registry_arc),
         tx,
     )
     .await?;
 
-    let listen_label = format!("http://{}", proxy.listen_addr);
+    let metrics_handle = match args.metrics_listen {
+        Some(m_addr) => {
+            let h = start_metrics_server(
+                m_addr,
+                Arc::clone(&engine),
+                Arc::clone(&proxy.active_streams),
+                Arc::clone(&proxy.dropped_events),
+            )
+            .await?;
+            info!(
+                "prometheus metrics listening on http://{}/metrics (healthz: /healthz)",
+                h.addr
+            );
+            Some(h)
+        }
+        None => None,
+    };
+
+    let scheme = if is_tls_listener { "https" } else { "http" };
+    let listen_label = format!("{scheme}://{}", proxy.listen_addr);
     let upstream_label = if args.demo {
         format!("embedded-demo ({})", upstream.raw_uri)
     } else {
@@ -212,7 +303,7 @@ async fn run_proxy_cmd(args: ProxyArgs) -> Result<(), String> {
             }
         }
         if let Some(ref mut rec) = recorder {
-            let _ = rec.flush();
+            let _ = rec.finish();
         }
     });
 
@@ -232,22 +323,25 @@ async fn run_proxy_cmd(args: ProxyArgs) -> Result<(), String> {
     } else {
         let svc_count = registry_arc.read().map(|r| r.service_count()).unwrap_or(0);
         info!(
-            "grpc-tap proxy listening on {} -> {} (loaded {} schema service(s); schemaless fallback active)",
-            listen_label, upstream_label, svc_count
+            "grpc-tap proxy listening on {} -> {} (loaded {} schema service(s); schemaless fallback active; redact={})",
+            listen_label, upstream_label, svc_count, args.redact
         );
-        tokio::signal::ctrl_c()
-            .await
-            .map_err(|e| format!("failed to listen for ctrl-c: {e}"))?;
+        wait_for_shutdown_signal().await?;
     }
 
     if let Some(t) = traffic_task {
         t.abort();
     }
-    proxy.shutdown();
+    proxy
+        .shutdown_and_drain(Duration::from_secs(args.drain_timeout_secs))
+        .await;
+    if let Some(m) = metrics_handle {
+        m.shutdown();
+    }
     if let Some(d) = demo_handle {
         d.shutdown();
     }
-    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), telemetry_task).await;
+    let _ = tokio::time::timeout(Duration::from_secs(2), telemetry_task).await;
 
     // Emit headless reports if requested
     if args.report_json.is_some() || args.report_md.is_some() {

@@ -2,6 +2,7 @@
 **/*.rs.bk
 *.pdb
 *.jsonl
+*.jsonl.gz
 *.binpb
 report.json
 report.md

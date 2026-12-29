@@ -1,0 +1,83 @@
+# Example Kubernetes Deployment running grpc-tap as a lightweight non-root sidecar
+# with live Server Reflection, sensitive-field redaction, and Prometheus /metrics scraping.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orders-service
+  labels:
+    app: orders-service
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: orders-service
+  template:
+    metadata:
+      labels:
+        app: orders-service
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9090"
+        prometheus.io/path: "/metrics"
+    spec:
+      containers:
+        - name: orders-app
+          image: ghcr.io/example/orders-grpc:latest
+          ports:
+            - name: grpc-internal
+              containerPort: 50051
+
+        - name: grpc-tap
+          image: ghcr.io/liukun2634/grpc-tap:v1.0.0
+          args:
+            - proxy
+            - --listen=0.0.0.0:50052
+            - --upstream=http://127.0.0.1:50051
+            - --reflect
+            - --redact
+            - --slow-ms=100
+            - --metrics-listen=0.0.0.0:9090
+            - --drain-timeout-secs=10
+          ports:
+            - name: grpc
+              containerPort: 50052
+            - name: metrics
+              containerPort: 9090
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            initialDelaySeconds: 2
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: metrics
+            initialDelaySeconds: 1
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: orders-service
+spec:
+  selector:
+    app: orders-service
+  ports:
+    - name: grpc
+      port: 50051
+      targetPort: 50052
+      appProtocol: kubernetes.io/h2c

@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 400" width="1200" height="400" role="img" aria-label="grpc-tap v1.0.0 — Transparent Rust gRPC and HTTP/2 Diagnostic Proxy">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1120"/>
+      <stop offset="55%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#111827"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#22d3ee"/>
+      <stop offset="50%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#818cf8"/>
+    </linearGradient>
+    <linearGradient id="cardGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1e293b" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#0f172a" stop-opacity="0.95"/>
+    </linearGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" stroke-width="1" opacity="0.5"/>
+    </pattern>
+  </defs>
+
+  <!-- Outer Rounded Canvas -->
+  <rect x="2" y="2" width="1196" height="396" rx="18" fill="url(#bg)" stroke="#334155" stroke-width="2"/>
+  <rect x="2" y="2" width="1196" height="396" rx="18" fill="url(#grid)"/>
+
+  <!-- Subtle Glow Orbs -->
+  <circle cx="1030" cy="70" r="140" fill="#22d3ee" opacity="0.06"/>
+  <circle cx="160" cy="340" r="160" fill="#818cf8" opacity="0.06"/>
+
+  <!-- Top Accent Line -->
+  <rect x="44" y="34" width="72" height="4" rx="2" fill="url(#accent)"/>
+
+  <!-- Version + Rust Badges -->
+  <g transform="translate(870, 32)">
+    <rect x="0" y="0" width="96" height="28" rx="14" fill="#0e7490" fill-opacity="0.35" stroke="#22d3ee" stroke-width="1"/>
+    <text x="48" y="18" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="700" fill="#67e8f9">v1.0.0 GA</text>
+
+    <rect x="108" y="0" width="174" height="28" rx="14" fill="#312e81" fill-opacity="0.4" stroke="#818cf8" stroke-width="1"/>
+    <text x="195" y="18" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="600" fill="#c7d2fe">#![forbid(unsafe_code)]</text>
+  </g>
+
+  <!-- Brand Title & Subtitle -->
+  <text x="44" y="102" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="54" font-weight="800" fill="#f8fafc" letter-spacing="-1">
+    grpc<tspan fill="url(#accent)">-tap</tspan>
+  </text>
+  <text x="46" y="138" font-family="system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="19" fill="#cbd5e1">
+    Single-binary Rust gRPC / HTTP/2 diagnostic proxy, live Protobuf decoder, fault injector &amp; Ratatui TUI.
+  </text>
+
+  <!-- Verified Metrics Strip -->
+  <g transform="translate(44, 162)">
+    <rect x="0" y="0" width="198" height="58" rx="10" fill="#0f172a" stroke="#1e293b" stroke-width="1.5"/>
+    <text x="16" y="24" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="20" font-weight="700" fill="#22d3ee">3.39 MB</text>
+    <text x="16" y="44" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="12" fill="#94a3b8">Static release binary (-58.6%)</text>
+
+    <rect x="214" y="0" width="218" height="58" rx="10" fill="#0f172a" stroke="#1e293b" stroke-width="1.5"/>
+    <text x="230" y="24" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="20" font-weight="700" fill="#4ade80">13,062 RPS</text>
+    <text x="230" y="44" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="12" fill="#94a3b8">Live Protobuf decoding active</text>
+
+    <rect x="448" y="0" width="212" height="58" rx="10" fill="#0f172a" stroke="#1e293b" stroke-width="1.5"/>
+    <text x="464" y="24" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="20" font-weight="700" fill="#facc15">+0.86 ms P99</text>
+    <text x="464" y="44" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="12" fill="#94a3b8">Sub-ms proxy overhead (20k RPCs)</text>
+
+    <rect x="676" y="0" width="436" height="58" rx="10" fill="#020617" stroke="#334155" stroke-width="1.5"/>
+    <text x="694" y="23" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" fill="#64748b">$ 5-second zero-Docker demo</text>
+    <text x="694" y="44" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" font-weight="600" fill="#e2e8f0">grpc-tap proxy <tspan fill="#22d3ee">--demo --tui</tspan></text>
+  </g>
+
+  <!-- 4 Feature Pillar Cards -->
+  <g transform="translate(44, 244)">
+    <!-- Card 1 -->
+    <rect x="0" y="0" width="266" height="122" rx="12" fill="url(#cardGrad)" stroke="#334155" stroke-width="1.2"/>
+    <text x="18" y="28" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="700" fill="#38bdf8">01 · HTTP/2 ZERO RE-ENCODE</text>
+    <text x="18" y="54" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" fill="#e2e8f0">Unary, Server, Client &amp; Bidi</text>
+    <text x="18" y="74" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" fill="#e2e8f0">Streaming with full TLS / mTLS,</text>
+    <text x="18" y="94" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" fill="#94a3b8">gzip frames &amp; HTTP/2 trailers.</text>
+
+    <!-- Card 2 -->
+    <rect x="282" y="0" width="266" height="122" rx="12" fill="url(#cardGrad)" stroke="#334155" stroke-width="1.2"/>
+    <text x="300" y="28" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="700" fill="#4ade80">02 · LIVE PROTOBUF DECODER</text>
+    <text x="300" y="54" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" fill="#e2e8f0">.binpb, pure-Rust .proto (no</text>
+    <text x="300" y="74" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" fill="#e2e8f0">protoc), Server Reflection v1,</text>
+    <text x="300" y="94" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" fill="#94a3b8">&amp; zero-schema wire fallback.</text>
+
+    <!-- Card 3 -->
+    <rect x="564" y="0" width="266" height="122" rx="12" fill="url(#cardGrad)" stroke="#334155" stroke-width="1.2"/>
+    <text x="582" y="28" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="700" fill="#facc15">03 · 5-TAB RATATUI TUI</text>
+    <text x="582" y="54" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" fill="#e2e8f0">60s QPS &amp; P99 sparklines,</text>
+    <text x="582" y="74" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" fill="#e2e8f0">HdrHistogram per-method stats,</text>
+    <text x="582" y="94" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" fill="#94a3b8">live filter &amp; JSON inspector.</text>
+
+    <!-- Card 4 -->
+    <rect x="846" y="0" width="266" height="122" rx="12" fill="url(#cardGrad)" stroke="#334155" stroke-width="1.2"/>
+    <text x="864" y="28" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="700" fill="#c084fc">04 · PROD OPS &amp; CI GATE</text>
+    <text x="864" y="54" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" fill="#e2e8f0">Prometheus /metrics, --redact,</text>
+    <text x="864" y="74" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" fill="#e2e8f0">L7 fault injection, .jsonl.gz</text>
+    <text x="864" y="94" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" fill="#94a3b8">record/replay &amp; CI diff gate.</text>
+  </g>
+</svg>

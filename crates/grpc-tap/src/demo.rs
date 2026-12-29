@@ -340,6 +340,18 @@ impl Body for ChannelBody {
 
 /// Starts the embedded zero-dependency gRPC Demo Server on `listen_addr` (use port `0` for ephemeral).
 pub async fn start_demo_server(listen_addr: SocketAddr) -> Result<DemoServerHandle, String> {
+    start_demo_server_with_tls(listen_addr, None).await
+}
+
+/// Starts the embedded gRPC Demo Server with optional TLS / mTLS termination over HTTP/2 (`h2`).
+pub async fn start_demo_server_with_tls(
+    listen_addr: SocketAddr,
+    tls_cfg: Option<crate::tls::ListenerTlsConfig>,
+) -> Result<DemoServerHandle, String> {
+    let acceptor = match tls_cfg {
+        Some(ref cfg) => Some(crate::tls::build_tls_acceptor(cfg)?),
+        None => None,
+    };
     let listener = TcpListener::bind(listen_addr)
         .await
         .map_err(|e| format!("failed to bind demo server on {listen_addr}: {e}"))?;
@@ -358,6 +370,7 @@ pub async fn start_demo_server(listen_addr: SocketAddr) -> Result<DemoServerHand
                     let Ok((stream, _)) = accepted else { continue };
                     let _ = stream.set_nodelay(true);
                     let fds = Arc::clone(&fds);
+                    let acceptor = acceptor.clone();
                     tokio::spawn(async move {
                         let service = service_fn(move |req| {
                             let fds = Arc::clone(&fds);
@@ -368,7 +381,13 @@ pub async fn start_demo_server(listen_addr: SocketAddr) -> Result<DemoServerHand
                             .initial_stream_window_size(2 * 1024 * 1024)
                             .initial_connection_window_size(8 * 1024 * 1024)
                             .adaptive_window(true);
-                        let _ = builder.serve_connection(TokioIo::new(stream), service).await;
+                        if let Some(acceptor) = acceptor {
+                            if let Ok(tls_stream) = acceptor.accept(stream).await {
+                                let _ = builder.serve_connection(TokioIo::new(tls_stream), service).await;
+                            }
+                        } else {
+                            let _ = builder.serve_connection(TokioIo::new(stream), service).await;
+                        }
                     });
                 }
             }
