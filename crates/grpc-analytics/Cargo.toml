@@ -1,0 +1,15 @@
+[package]
+name = "grpc-analytics"
+description = "Bounded-memory gRPC latency, status-code, and traffic analytics engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+grpc-codec.workspace = true
+hdrhistogram.workspace = true
+serde.workspace = true
+serde_json.workspace = true
